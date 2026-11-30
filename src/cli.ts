@@ -1,16 +1,14 @@
 import { parseArgs } from "node:util"
-import { defaultConfigPath } from "./config/io.ts"
-import { FORMAT_KEYS, parseFormat } from "./provider/formats.ts"
+import { defaultConfigPath } from "./config.ts"
+import { FORMAT_KEYS } from "./provider/formats.ts"
 import { ModelSync } from "./provider/sync.ts"
-import { parsePositiveInteger, splitList } from "./utils/input.ts"
 import { log } from "./utils/log.ts"
 
-async function main() {
+try {
   const {
     values: flags,
-    positionals: [command = "", ...positional],
+    positionals: [command, ...names],
   } = parseArgs({
-    args: Bun.argv.slice(2),
     allowPositionals: true,
     options: {
       help: { type: "boolean", short: "h" },
@@ -23,8 +21,26 @@ async function main() {
     },
   })
   const configPath = flags.config || defaultConfigPath()
-  if (flags.help === true || !command) {
-    console.log(`Usage: bun run cli <command> [options]
+  const [name] = names
+  const models = flags.models
+    ?.split(",")
+    .map((model) => model.trim())
+    .filter(Boolean)
+  const parseFormat = () => {
+    if (flags.format === undefined) return
+    const format = FORMAT_KEYS.find((key) => key === flags.format)
+    if (!format) throw new TypeError(`unknown --format: ${flags.format} (valid: ${FORMAT_KEYS.join(", ")})`)
+    return format
+  }
+  const parseContext = () => {
+    if (flags.context === undefined) return
+    const context = Number(flags.context)
+    if (!Number.isSafeInteger(context) || context < 1) throw new TypeError("--context must be a positive integer")
+    return context
+  }
+  switch (flags.help || !command ? undefined : command) {
+    case undefined:
+      console.log(`Usage: bun run cli <command> [options]
 
   add <name> --format <key> [--base-url <url>] [--api-key <key>] [--models <a,b,...>] [--context <tokens>]
       add a provider from an API endpoint (all discovered models by default)
@@ -41,47 +57,37 @@ async function main() {
 Options:
   --config <path>   config file (default: ${defaultConfigPath()})
   --help, -h        show this help`)
-    return
+      break
+    case "add": {
+      if (!name) throw new TypeError("add requires a provider name")
+      const format = parseFormat()
+      if (!format) throw new TypeError(`add requires --format (${FORMAT_KEYS.join(", ")})`)
+      const sync = new ModelSync(configPath)
+      const provider = sync.draftProvider(name, format, { baseURL: flags["base-url"], apiKey: flags["api-key"] })
+      await sync.addProvider(name, provider, models, parseContext())
+      break
+    }
+    case "edit":
+      if (!name) throw new TypeError("edit requires a provider name")
+      new ModelSync(configPath).editProvider(name, {
+        format: parseFormat(),
+        baseURL: flags["base-url"],
+        apiKey: flags["api-key"],
+      })
+      break
+    case "sync":
+      await new ModelSync(configPath).syncProviders(names, models, parseContext())
+      break
+    case "remove":
+      if (!name) throw new TypeError("remove requires a provider name")
+      new ModelSync(configPath).deleteProvider(name)
+      break
+    case "list":
+      new ModelSync(configPath).listProviders()
+      break
+    default:
+      throw new TypeError(`unknown command: ${command}`)
   }
-  if (command === "add") {
-    const name = positional[0]
-    if (!name) throw new TypeError("add requires a provider name")
-    const format = parseFormat(flags.format)
-    if (!format) throw new TypeError(`add requires --format (${FORMAT_KEYS.join(", ")})`)
-    await new ModelSync(configPath).addProvider(
-      name,
-      format,
-      { baseURL: flags["base-url"] || undefined, apiKey: flags["api-key"] || undefined },
-      splitList(flags.models),
-      parsePositiveInteger(flags.context, "--context"),
-    )
-  } else if (command === "edit") {
-    const name = positional[0]
-    if (!name) throw new TypeError("edit requires a provider name")
-    new ModelSync(configPath).editProvider(name, {
-      format: parseFormat(flags.format),
-      baseURL: flags["base-url"],
-      apiKey: flags["api-key"],
-    })
-  } else if (command === "sync") {
-    await new ModelSync(configPath).syncProviders(
-      positional,
-      splitList(flags.models),
-      parsePositiveInteger(flags.context, "--context"),
-    )
-  } else if (command === "remove") {
-    const name = positional[0]
-    if (!name) throw new TypeError("remove requires a provider name")
-    new ModelSync(configPath).deleteProvider(name)
-  } else if (command === "list") {
-    const providers = new ModelSync(configPath).listProviders()
-    if (!providers.length) log.warn("no providers configured")
-    for (const provider of providers) log.info(`  ${provider.name} [${provider.package}] ${provider.models} models`)
-  } else throw new TypeError(`unknown command: ${command}`)
-}
-
-try {
-  await main()
 } catch (error) {
   log.error(error instanceof Error ? error.message : String(error))
   process.exit(1)

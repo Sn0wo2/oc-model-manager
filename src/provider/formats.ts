@@ -1,56 +1,32 @@
-interface SdkFormat {
-  package: string
-  baseURL: string
-  description: string
-  discovery: "api" | "catalog"
+function api(pkg: string, description: string, baseURL = "") {
+  return { package: pkg, description, baseURL, catalog: false }
 }
 
-function sdkFormat(
-  packageName: string,
-  description: string,
-  overrides: { baseURL?: string; discovery?: "api" | "catalog" } = {},
-): SdkFormat {
-  return {
-    package: packageName,
-    baseURL: "",
-    description,
-    discovery: "catalog",
-    ...overrides,
-  }
+function catalog(pkg: string, description: string) {
+  return { package: pkg, description, baseURL: "", catalog: true }
 }
 
 export const SDK_FORMATS = {
-  openai: sdkFormat("@ai-sdk/openai-compatible", "OpenAI Compatible API", {
-    discovery: "api",
-  }),
-  responses: sdkFormat("@ai-sdk/openai", "OpenAI Official API", {
-    baseURL: "https://api.openai.com/v1",
-    discovery: "api",
-  }),
-  anthropic: sdkFormat("@ai-sdk/anthropic", "Anthropic Claude API", {
-    baseURL: "https://api.anthropic.com/v1",
-    discovery: "api",
-  }),
-  gemini: sdkFormat("@ai-sdk/google", "Gemini API", {
-    baseURL: "https://generativelanguage.googleapis.com/v1beta",
-    discovery: "api",
-  }),
-  azure: sdkFormat("@ai-sdk/azure", "Azure OpenAI"),
-  bedrock: sdkFormat("@ai-sdk/amazon-bedrock", "Amazon Bedrock"),
-  vertex: sdkFormat("@ai-sdk/google-vertex", "Google Vertex AI"),
-  vertexAnthropic: sdkFormat("@ai-sdk/google-vertex/anthropic", "Anthropic on Google Vertex AI"),
-  xai: sdkFormat("@ai-sdk/xai", "xAI Grok"),
-  mistral: sdkFormat("@ai-sdk/mistral", "Mistral AI"),
-  groq: sdkFormat("@ai-sdk/groq", "Groq"),
-  cohere: sdkFormat("@ai-sdk/cohere", "Cohere"),
-  openrouter: sdkFormat("@openrouter/ai-sdk-provider", "OpenRouter"),
-  deepinfra: sdkFormat("@ai-sdk/deepinfra", "DeepInfra"),
-  cerebras: sdkFormat("@ai-sdk/cerebras", "Cerebras"),
-  togetherai: sdkFormat("@ai-sdk/togetherai", "Together AI"),
-  perplexity: sdkFormat("@ai-sdk/perplexity", "Perplexity"),
-  gateway: sdkFormat("@ai-sdk/gateway", "Vercel AI Gateway"),
-  vercel: sdkFormat("@ai-sdk/vercel", "Vercel v0"),
-} satisfies Record<string, SdkFormat>
+  openai: api("@ai-sdk/openai-compatible", "OpenAI Compatible API"),
+  responses: api("@ai-sdk/openai", "OpenAI Official API", "https://api.openai.com/v1"),
+  anthropic: api("@ai-sdk/anthropic", "Anthropic Claude API", "https://api.anthropic.com/v1"),
+  gemini: api("@ai-sdk/google", "Gemini API", "https://generativelanguage.googleapis.com/v1beta"),
+  azure: catalog("@ai-sdk/azure", "Azure OpenAI"),
+  bedrock: catalog("@ai-sdk/amazon-bedrock", "Amazon Bedrock"),
+  vertex: catalog("@ai-sdk/google-vertex", "Google Vertex AI"),
+  vertexAnthropic: catalog("@ai-sdk/google-vertex/anthropic", "Anthropic on Google Vertex AI"),
+  xai: catalog("@ai-sdk/xai", "xAI Grok"),
+  mistral: catalog("@ai-sdk/mistral", "Mistral AI"),
+  groq: catalog("@ai-sdk/groq", "Groq"),
+  cohere: catalog("@ai-sdk/cohere", "Cohere"),
+  openrouter: catalog("@openrouter/ai-sdk-provider", "OpenRouter"),
+  deepinfra: catalog("@ai-sdk/deepinfra", "DeepInfra"),
+  cerebras: catalog("@ai-sdk/cerebras", "Cerebras"),
+  togetherai: catalog("@ai-sdk/togetherai", "Together AI"),
+  perplexity: catalog("@ai-sdk/perplexity", "Perplexity"),
+  gateway: catalog("@ai-sdk/gateway", "Vercel AI Gateway"),
+  vercel: catalog("@ai-sdk/vercel", "Vercel v0"),
+}
 
 export type FormatKey = keyof typeof SDK_FORMATS
 
@@ -62,9 +38,7 @@ export function parsePackage(value: string | undefined) {
   return value?.replace(AISDK_PREFIX, "")
 }
 
-export function parseFormat(value?: string) {
-  if (value === undefined) return
-  const format = FORMAT_KEYS.find((key) => key === value)
-  if (!format) throw new TypeError(`unknown --format: ${value} (valid: ${FORMAT_KEYS.join(", ")})`)
-  return format
+export function formatOf(value: string | undefined) {
+  const pkg = parsePackage(value)
+  return FORMAT_KEYS.find((key) => SDK_FORMATS[key].package === pkg)
 }
