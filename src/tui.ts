@@ -1,9 +1,10 @@
-import { parseArgs, styleText } from "node:util"
-import { checkbox, input, password, select } from "@inquirer/prompts"
-import { defaultConfigPath } from "./config.ts"
-import { FORMAT_KEYS, formatOf, parsePackage, SDK_FORMATS } from "./provider/formats.ts"
-import { ModelSync } from "./provider/sync.ts"
-import { log } from "./utils/log.ts"
+import { styleText } from "node:util"
+
+import { checkbox, confirm, input, password, select } from "@inquirer/prompts"
+
+import { log } from "./log.ts"
+import { descriptionOf, FORMAT_KEYS, FORMATS, type Format, formatOf } from "./provider/presets.ts"
+import type { ProviderService } from "./provider/service.ts"
 
 const theme = {
   style: {
@@ -14,7 +15,7 @@ const theme = {
   },
 }
 const FORMAT_CHOICES = FORMAT_KEYS.map((value) => {
-  return { name: SDK_FORMATS[value].description, value }
+  return { name: FORMATS[value].description, value }
 })
 
 async function escapable<T>(prompt: (context: { signal: AbortSignal }) => Promise<T>) {
@@ -46,8 +47,8 @@ async function pick(message: string, values: readonly string[]) {
   return (await escapable((context) => checkbox({ message, choices, theme }, context))) ?? []
 }
 
-async function selectProvider(sync: ModelSync, message: string) {
-  const names = sync.providerNames()
+async function selectProvider(service: ProviderService, message: string) {
+  const names = service.providerNames()
   if (!names.length) {
     log.warn("no providers configured")
     return
@@ -55,8 +56,8 @@ async function selectProvider(sync: ModelSync, message: string) {
   return await choose(message, names)
 }
 
-async function pickModels(sync: ModelSync, name: string, provider = sync.config.providers?.[name]) {
-  const ids = provider && (await sync.fetchModelIds(name, provider))
+async function pickModels(service: ProviderService, name: string, provider = service.config.providers?.[name]) {
+  const ids = provider && (await service.fetchModelIds(name, provider))
   if (!ids) return
   const selection = await pick(`select models for ${name}`, ids)
   if (!selection.length) {
@@ -66,21 +67,7 @@ async function pickModels(sync: ModelSync, name: string, provider = sync.config.
   return selection
 }
 
-async function promptContext() {
-  const context = (
-    await input({
-      message: "context for all selected models (tokens; blank leaves unchanged; - deletes):",
-      validate: (value) =>
-        !value.trim() ||
-        value.trim() === "-" ||
-        (Number.isSafeInteger(Number(value)) && Number(value) > 0) ||
-        "Enter a positive integer, - to delete, or leave blank",
-    })
-  ).trim()
-  return context === "-" ? null : context ? Number(context) : undefined
-}
-
-async function addProvider(sync: ModelSync) {
+async function addProvider(service: ProviderService) {
   const format = await choose("select API format", FORMAT_CHOICES)
   if (!format) return
   const name = (await input({ message: "provider name:" })).trim()
@@ -88,16 +75,28 @@ async function addProvider(sync: ModelSync) {
     log.warn("no name given, aborting")
     return
   }
-  const defaultURL = SDK_FORMATS[format].baseURL
+  const preset: Format = FORMATS[format]
+  const defaultURL = preset.baseURL
   const baseURL = (await input({ message: `baseURL${defaultURL ? "" : " (optional)"}:`, default: defaultURL })).trim()
   const apiKey = (await password({ message: "apiKey (optional):", mask: "*", toggleMask: false })).trim()
-  const provider = sync.draftProvider(name, format, { baseURL, apiKey })
-  const selection = await pickModels(sync, name, provider)
-  if (selection) await sync.addProvider(name, provider, selection, await promptContext())
+  const draft = service.draftProvider(name, format, { baseURL, apiKey })
+  const discovery = preset.discovery
+  if (discovery) {
+    const useDiscovery = await escapable((context) =>
+      confirm({ message: "let OpenCode discover models?", default: false }, context),
+    )
+    if (useDiscovery === undefined) return
+    if (useDiscovery) {
+      await service.addProvider(name, service.draftProvider(name, format, { baseURL, apiKey, discovery }))
+      return
+    }
+  }
+  const selection = await pickModels(service, name, draft)
+  if (selection) await service.addProvider(name, draft, selection)
 }
 
-async function syncProviders(sync: ModelSync) {
-  const names = sync.providerNames()
+async function syncProviders(service: ProviderService) {
+  const names = service.providerNames()
   if (!names.length) {
     log.warn("no providers configured")
     return
@@ -108,22 +107,22 @@ async function syncProviders(sync: ModelSync) {
     log.warn("no providers selected")
     return
   }
-  const selection = selected.length === 1 ? await pickModels(sync, first) : []
-  if (selection) await sync.syncProviders(selected, selection, await promptContext())
+  const selection = selected.length === 1 ? await pickModels(service, first) : []
+  if (selection) await service.syncProviders(selected, selection)
 }
 
-async function removeProvider(sync: ModelSync) {
-  const name = await selectProvider(sync, "select provider to delete")
-  if (name) sync.deleteProvider(name)
+async function removeProvider(service: ProviderService) {
+  const name = await selectProvider(service, "select provider to delete")
+  if (name) service.deleteProvider(name)
 }
 
-async function editProvider(sync: ModelSync) {
-  const name = await selectProvider(sync, "select provider")
+async function editProvider(service: ProviderService) {
+  const name = await selectProvider(service, "select provider")
   if (!name) return
-  const provider = sync.config.providers?.[name]
+  const provider = service.config.providers?.[name]
   if (!provider) return
   const format = await choose(
-    `select API format (current: ${parsePackage(provider.package) ?? "unknown"})`,
+    `select API format (current: ${descriptionOf(provider.package)})`,
     FORMAT_CHOICES,
     formatOf(provider.package),
   )
@@ -137,34 +136,37 @@ async function editProvider(sync: ModelSync) {
       toggleMask: false,
     })
   ).trim()
-  sync.editProvider(name, {
+  service.editProvider(name, {
     format,
     baseURL: nextURL === "-" ? "" : nextURL || undefined,
     apiKey: nextKey === "-" ? "" : nextKey || undefined,
   })
 }
 
-const ACTIONS = [
+type Action = (service: ProviderService) => void | Promise<void>
+
+const ACTIONS: { name: string; value: Action | undefined }[] = [
   { name: "add provider", value: addProvider },
   { name: "sync providers", value: syncProviders },
   { name: "remove provider", value: removeProvider },
-  { name: "list providers", value: (sync: ModelSync) => sync.listProviders() },
+  { name: "list providers", value: (service: ProviderService) => service.listProviders() },
   { name: "edit provider", value: editProvider },
+  { name: "show OpenCode status", value: (service: ProviderService) => service.status() },
+  { name: "reload OpenCode", value: (service: ProviderService) => service.reload() },
   { name: "exit", value: undefined },
 ]
 
-try {
-  const { values: flags } = parseArgs({ options: { config: { type: "string" } } })
-  const configPath = flags.config || defaultConfigPath()
+export async function runTui(service: ProviderService) {
   if (!process.stdin.isTTY) throw new Error("interactive terminal required")
   while (true) {
     log.header("opencode config manager")
-    const action = await choose("select action", ACTIONS, syncProviders)
-    if (!action) break
-    await action(new ModelSync(configPath))
+    try {
+      const action = await choose<Action | undefined>("select action", ACTIONS, syncProviders)
+      if (!action) break
+      await action(service)
+    } catch (error) {
+      if (error instanceof Error && error.name === "ExitPromptError") return
+      log.error(error instanceof Error ? error.message : String(error))
+    }
   }
-} catch (error) {
-  if (error instanceof Error && error.name === "ExitPromptError") process.exit(0)
-  log.error(error instanceof Error ? error.message : String(error))
-  process.exit(1)
 }

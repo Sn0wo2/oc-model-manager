@@ -1,93 +1,154 @@
-import { parseArgs } from "node:util"
+import { resolve } from "node:path"
+
+import { Command, InvalidArgumentError, Option } from "commander"
+
 import { defaultConfigPath } from "./config.ts"
-import { FORMAT_KEYS } from "./provider/formats.ts"
-import { ModelSync } from "./provider/sync.ts"
-import { log } from "./utils/log.ts"
+import { log } from "./log.ts"
+import {
+  DISCOVERY_FORMATS,
+  type DiscoveryFormat,
+  FORMAT_KEYS,
+  type FormatKey,
+  isDiscoveryFormat,
+  isFormatKey,
+} from "./provider/presets.ts"
+import { createProviderService } from "./provider/service.ts"
+
+type GlobalOptions = { config: string; oc: boolean }
+type AddOptions = {
+  format: string
+  baseUrl?: string | undefined
+  apiKey?: string | undefined
+  models?: string | undefined
+  discovery?: DiscoveryFormat | undefined
+}
+type EditOptions = {
+  format?: string | undefined
+  baseUrl?: string | undefined
+  apiKey?: string | undefined
+  discovery?: string | undefined
+}
+type SyncOptions = { models?: string | undefined }
+
+const formatOption = () => new Option("-f, --format <format>", "API format").choices(FORMAT_KEYS)
+const discoveryOption = () =>
+  new Option("--discovery <format>", "let OpenCode discover models").choices(DISCOVERY_FORMATS)
+
+function parseFormat(value: string): FormatKey {
+  if (!isFormatKey(value)) throw new InvalidArgumentError(`unknown format: ${value}`)
+  return value
+}
+
+function parseDiscovery(value: string): DiscoveryFormat {
+  if (!isDiscoveryFormat(value)) throw new InvalidArgumentError(`unknown discovery format: ${value}`)
+  return value
+}
+
+function parseList(value: string | undefined) {
+  return value
+    ?.split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+}
+
+function service(command: Command) {
+  const { config, oc } = command.optsWithGlobals<GlobalOptions>()
+  return createProviderService(resolve(config), { oc })
+}
+
+const program = new Command()
+  .name("oc-model-manager")
+  .description("Manage OpenCode providers and model lists")
+  .option("--config <path>", "config file", defaultConfigPath())
+  .option("--no-oc", "do not use the OpenCode API")
+  .showHelpAfterError()
+  .action(() => program.help())
+
+program
+  .command("add <name>")
+  .description("add a provider from an API endpoint (all discovered models by default)")
+  .addOption(formatOption().makeOptionMandatory())
+  .option("-b, --base-url <url>", "API base URL")
+  .option("-k, --api-key <key>", "API key")
+  .option("-m, --models <ids>", "comma-separated model IDs")
+  .addOption(discoveryOption())
+  .action(async (name: string, options: AddOptions) => {
+    const models = parseList(options.models)
+    if (options.discovery && models?.length) throw new TypeError("--discovery cannot be combined with --models")
+    const svc = service(program)
+    const provider = svc.draftProvider(name, parseFormat(options.format), {
+      baseURL: options.baseUrl,
+      apiKey: options.apiKey,
+      discovery: options.discovery,
+    })
+    if (!(await svc.addProvider(name, provider, models))) process.exitCode = 1
+  })
+
+program
+  .command("edit <name>")
+  .description("update provider settings without changing models (empty value clears a setting)")
+  .addOption(new Option("-f, --format <format>", "API format").choices(FORMAT_KEYS))
+  .option("-b, --base-url <url>", "API base URL (empty clears)")
+  .option("-k, --api-key <key>", "API key (empty clears)")
+  .option("--discovery <format>", `OpenCode discovery format (empty clears; ${DISCOVERY_FORMATS.join(", ")})`)
+  .action((name: string, options: EditOptions) => {
+    const discovery =
+      options.discovery === undefined ? undefined : options.discovery === "" ? null : parseDiscovery(options.discovery)
+    const ok = service(program).editProvider(name, {
+      format: options.format === undefined ? undefined : parseFormat(options.format),
+      baseURL: options.baseUrl,
+      apiKey: options.apiKey,
+      discovery,
+    })
+    if (!ok) process.exitCode = 1
+  })
+
+program
+  .command("sync [names...]")
+  .description("re-sync API model lists (all providers when no name given)")
+  .option("-m, --models <ids>", "comma-separated model IDs (one provider)")
+  .action(async (names: string[], options: SyncOptions) => {
+    if (!(await service(program).syncProviders(names, parseList(options.models)))) process.exitCode = 1
+  })
+
+program
+  .command("remove <name>")
+  .description("remove a provider from the config")
+  .action((name: string) => {
+    if (!service(program).deleteProvider(name)) process.exitCode = 1
+  })
+
+program
+  .command("list")
+  .description("list configured providers")
+  .action(() => {
+    service(program).listProviders()
+  })
+
+program
+  .command("status")
+  .description("show providers and models loaded by OpenCode")
+  .action(async () => {
+    await service(program).status()
+  })
+
+program
+  .command("reload")
+  .description("reload OpenCode's configuration (run after changes)")
+  .action(async () => {
+    await service(program).reload()
+  })
+
+program
+  .command("tui")
+  .description("start the interactive manager")
+  .action(async () => {
+    const { runTui } = await import("./tui.ts")
+    await runTui(service(program))
+  })
 
 try {
-  const {
-    values: flags,
-    positionals: [command, ...names],
-  } = parseArgs({
-    allowPositionals: true,
-    options: {
-      help: { type: "boolean", short: "h" },
-      config: { type: "string" },
-      format: { type: "string" },
-      "base-url": { type: "string" },
-      "api-key": { type: "string" },
-      models: { type: "string" },
-      context: { type: "string" },
-    },
-  })
-  const configPath = flags.config || defaultConfigPath()
-  const [name] = names
-  const models = flags.models
-    ?.split(",")
-    .map((model) => model.trim())
-    .filter(Boolean)
-  const parseFormat = () => {
-    if (flags.format === undefined) return
-    const format = FORMAT_KEYS.find((key) => key === flags.format)
-    if (!format) throw new TypeError(`unknown --format: ${flags.format} (valid: ${FORMAT_KEYS.join(", ")})`)
-    return format
-  }
-  const parseContext = () => {
-    if (flags.context === undefined) return
-    const context = Number(flags.context)
-    if (!Number.isSafeInteger(context) || context < 1) throw new TypeError("--context must be a positive integer")
-    return context
-  }
-  switch (flags.help || !command ? undefined : command) {
-    case undefined:
-      console.log(`Usage: bun run cli <command> [options]
-
-  add <name> --format <key> [--base-url <url>] [--api-key <key>] [--models <a,b,...>] [--context <tokens>]
-      add a provider from an API endpoint (all discovered models by default)
-  edit <name> [--format <key>] [--base-url <url>] [--api-key <key>]
-      update provider settings without changing models (empty value clears a setting)
-  sync [<name>...] [--models <a,b,...>] [--context <tokens>]
-      re-sync API model lists (all providers when no name given)
-      --context applies to all selected models
-  remove <name>
-      remove a provider from the config
-  list
-      list configured providers
-
-Options:
-  --config <path>   config file (default: ${defaultConfigPath()})
-  --help, -h        show this help`)
-      break
-    case "add": {
-      if (!name) throw new TypeError("add requires a provider name")
-      const format = parseFormat()
-      if (!format) throw new TypeError(`add requires --format (${FORMAT_KEYS.join(", ")})`)
-      const sync = new ModelSync(configPath)
-      const provider = sync.draftProvider(name, format, { baseURL: flags["base-url"], apiKey: flags["api-key"] })
-      await sync.addProvider(name, provider, models, parseContext())
-      break
-    }
-    case "edit":
-      if (!name) throw new TypeError("edit requires a provider name")
-      new ModelSync(configPath).editProvider(name, {
-        format: parseFormat(),
-        baseURL: flags["base-url"],
-        apiKey: flags["api-key"],
-      })
-      break
-    case "sync":
-      await new ModelSync(configPath).syncProviders(names, models, parseContext())
-      break
-    case "remove":
-      if (!name) throw new TypeError("remove requires a provider name")
-      new ModelSync(configPath).deleteProvider(name)
-      break
-    case "list":
-      new ModelSync(configPath).listProviders()
-      break
-    default:
-      throw new TypeError(`unknown command: ${command}`)
-  }
+  await program.parseAsync()
 } catch (error) {
   log.error(error instanceof Error ? error.message : String(error))
   process.exit(1)

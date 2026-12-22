@@ -1,21 +1,27 @@
 import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
+import { isDeepStrictEqual } from "node:util"
+
 import { writeFileSync } from "atomically"
-import { isEqual, isPlainObject } from "es-toolkit/predicate"
 import { applyEdits, modify, type ParseError, parse, printParseErrorCode } from "jsonc-parser"
 import { z } from "zod"
-import { log } from "./utils/log.ts"
 
+import { log } from "./log.ts"
+
+const discoverySchema = z.looseObject({
+  format: z.string(),
+  path: z.string().optional(),
+})
 const providerSchema = z.looseObject({
   package: z.string().optional(),
   settings: z.record(z.string(), z.unknown()).optional(),
-  models: z
-    .record(z.string(), z.looseObject({ limit: z.looseObject({ context: z.number().optional() }).optional() }))
-    .optional(),
+  models: z.record(z.string(), z.looseObject({})).optional(),
+  discovery: discoverySchema.optional(),
 })
 const configSchema = z.looseObject({ providers: z.record(z.string(), providerSchema).optional() })
 
+export type Config = z.infer<typeof configSchema>
 export type ProviderConfig = z.infer<typeof providerSchema>
 
 export function defaultConfigPath() {
@@ -27,6 +33,14 @@ export function defaultConfigPath() {
   return existsSync(json) && !existsSync(jsonc) ? json : jsonc
 }
 
+export function isDefaultConfigPath(configPath: string) {
+  const normalize = (value: string) => {
+    const path = resolve(value)
+    return process.platform === "win32" ? path.toLowerCase() : path
+  }
+  return normalize(configPath) === normalize(defaultConfigPath())
+}
+
 function parseConfig(text: string, source: string): Record<string, unknown> {
   const errors: ParseError[] = []
   const config: unknown = parse(text, errors, { allowTrailingComma: true })
@@ -35,11 +49,12 @@ function parseConfig(text: string, source: string): Record<string, unknown> {
     throw new SyntaxError(
       `${source}: JSONC syntax error near offset ${error.offset} (${printParseErrorCode(error.error)})`,
     )
-  if (!isPlainObject(config)) throw new TypeError(`${source} must be an object`)
-  return config
+  if (typeof config !== "object" || config === null || Array.isArray(config))
+    throw new TypeError(`${source} must be an object`)
+  return config as Record<string, unknown>
 }
 
-export function loadConfig(configPath: string) {
+export function loadConfig(configPath: string): Config {
   const parsed = configSchema.safeParse(
     existsSync(configPath) ? parseConfig(readFileSync(configPath, "utf8"), configPath) : {},
   )
@@ -51,7 +66,7 @@ export function saveConfig(configPath: string, config: Record<string, unknown>) 
   let text = existsSync(configPath) ? readFileSync(configPath, "utf8") : "{}\n"
   const previous = parseConfig(text, configPath)
   for (const key of new Set([...Object.keys(previous), ...Object.keys(config)])) {
-    if (isEqual(previous[key], config[key])) continue
+    if (isDeepStrictEqual(previous[key], config[key])) continue
     text = applyEdits(
       text,
       modify(text, [key], config[key], { formattingOptions: { insertSpaces: true, tabSize: 2, eol: "\n" } }),
