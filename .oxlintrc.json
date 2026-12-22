@@ -1,0 +1,29 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "oxc", "import"],
+  "categories": {
+    "correctness": "error"
+  },
+  "rules": {
+    "no-useless-concat": "error",
+    "no-unneeded-ternary": "error",
+    "no-else-return": "error",
+    "no-lonely-if": "error",
+    "preserve-caught-error": "error",
+    "typescript/no-misused-promises": "error",
+    "typescript/switch-exhaustiveness-check": "error",
+    "typescript/prefer-promise-reject-errors": "error",
+    "typescript/no-inferrable-types": "error",
+    "typescript/no-non-null-assertion": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/only-throw-error": "error",
+    "typescript/require-await": "error",
+    "typescript/no-extraneous-class": "error",
+    "typescript/no-useless-constructor": "error",
+    "typescript/no-unnecessary-type-constraint": "error",
+    "unicorn/prefer-node-protocol": "error",
+    "unicorn/throw-new-error": "error",
+    "unicorn/error-message": "error",
+    "unicorn/numeric-separators-style": "error"
+  }
+}

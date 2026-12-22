@@ -17,9 +17,9 @@
   "packageManager": "bun@1.4.4",
   "scripts": {
     "cli": "bun ./src/cli.ts",
-    "tui": "bun ./src/tui.ts",
-    "lint": "biome check --error-on-warnings .",
-    "lint:fix": "biome check --write --error-on-warnings .",
+    "tui": "bun ./src/cli.ts tui",
+    "lint": "oxlint --type-aware --deny-warnings && oxfmt --check",
+    "lint:fix": "oxlint --type-aware --fix --deny-warnings && oxfmt --write",
     "check": "tsc --noEmit",
     "security": "bun audit --registry=https://registry.npmjs.org",
     "ci": "bun run lint && bun run check && bun run security"
@@ -27,13 +27,16 @@
   "dependencies": {
     "@inquirer/prompts": "^8.7.5",
     "atomically": "^2.1.1",
-    "es-toolkit": "^1.53.1",
+    "commander": "^15.1.0",
     "jsonc-parser": "^3.3.1",
+    "p-limit": "^7.3.3",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/bun": "^1.4.4",
-    "@biomejs/biome": "^2.6.5",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "oxfmt": "^0.84.0",
+    "oxlint": "^1.99.0",
+    "oxlint-tsgolint": "^7.1.2000"
   }
 }
