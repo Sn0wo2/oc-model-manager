@@ -1,0 +1,160 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*.*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release (e.g. 0.1.1)
+        required: true
+        type: string
+      snapshot:
+        description: Build a snapshot without bumping, tagging, or publishing
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  group: release-${{ inputs.snapshot && format('snapshot-{0}', github.ref) || 'publish' }}
+  cancel-in-progress: ${{ inputs.snapshot == true }}
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      checks: read
+    outputs:
+      skip: ${{ steps.release.outputs.skip }}
+      version: ${{ steps.release.outputs.version }}
+      sha: ${{ steps.tag.outputs.sha || steps.release.outputs.sha }}
+    steps:
+      - uses: Sn0wo2/actions/release-prepare@v1
+        id: release
+        with:
+          version: ${{ inputs.version || github.ref_name }}
+          snapshot: ${{ inputs.snapshot }}
+
+      - &setup_node
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+
+      - &setup_pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          cache: true
+
+      - name: Sync package version
+        id: sync
+        if: &bump ${{ !inputs.snapshot && steps.release.outputs.skip != 'true' }}
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          pnpm pkg set "version=$VERSION"
+          if ! git diff --quiet -- package.json; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: Sn0wo2/actions/reuse-ci@v1
+        id: ci
+        if: >-
+          github.event_name == 'push' && steps.release.outputs.skip != 'true' &&
+          steps.sync.outputs.changed != 'true'
+        timeout-minutes: 15
+
+      - name: Check the release candidate
+        if: steps.release.outputs.skip != 'true' && steps.ci.outputs.reused != 'true'
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run ci
+
+      - uses: Sn0wo2/actions/release-tag@v1
+        id: tag
+        if: *bump
+        with:
+          version: ${{ steps.release.outputs.version }}
+          paths: package.json
+
+  snapshot:
+    needs: prepare
+    if: inputs.snapshot
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - &checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - *setup_node
+      - *setup_pnpm
+
+      - &install
+        run: pnpm install --frozen-lockfile
+
+      - uses: Sn0wo2/actions/goreleaser-setup@v1
+        with:
+          chocolatey: false
+
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          args: release --clean --snapshot
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GORELEASER_CURRENT_TAG: v${{ needs.prepare.outputs.version }}
+
+      - uses: Sn0wo2/actions/podman@v1
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: release-snapshot
+          path: |
+            build/index.js
+            build/index.js.map
+            dist/*.tar.gz
+            dist/*.zip
+            dist/*checksums.txt
+            dist/artifacts.json
+            dist/metadata.json
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+
+  release:
+    needs: prepare
+    if: ${{ !inputs.snapshot && needs.prepare.outputs.skip != 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - *checkout
+
+      - *setup_node
+      - *setup_pnpm
+
+      - *install
+
+      - run: pnpm run build
+
+      - uses: Sn0wo2/actions/goreleaser-setup@v1
+        with:
+          chocolatey: false
+          login: true
+
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          args: release --clean --skip=before,validate
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GORELEASER_CURRENT_TAG: v${{ needs.prepare.outputs.version }}
+
+      - uses: Sn0wo2/actions/podman@v1
+        with:
+          push: true

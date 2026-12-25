@@ -1,0 +1,9 @@
+name: oc-model-manager
+
+services:
+  app:
+    image: ghcr.io/sn0wo2/oc-model-manager:${TAG:-latest}
+    stdin_open: true
+    tty: true
+    volumes:
+      - ${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-${HOME}/.config}/opencode}:/home/node/.config/opencode

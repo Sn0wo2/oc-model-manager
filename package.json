@@ -1,42 +1,55 @@
 {
-  "name": "oc-model-manager",
-  "version": "0.1.0",
-  "private": true,
-  "description": "Manage OpenCode2 providers and their model lists",
-  "keywords": [
-    "opencode",
-    "opencode2",
-    "opencode-plugin",
-    "opencode2-plugin"
-  ],
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/Sn0wo2/oc-model-manager.git"
-  },
-  "type": "module",
-  "packageManager": "bun@1.4.4",
-  "scripts": {
-    "cli": "bun ./src/cli.ts",
-    "tui": "bun ./src/cli.ts tui",
-    "lint": "oxlint --type-aware --deny-warnings && oxfmt --check",
-    "lint:fix": "oxlint --type-aware --fix --deny-warnings && oxfmt --write",
-    "check": "tsc --noEmit",
-    "security": "bun audit --registry=https://registry.npmjs.org",
-    "ci": "bun run lint && bun run check && bun run security"
-  },
-  "dependencies": {
-    "@inquirer/prompts": "^8.7.5",
-    "atomically": "^2.1.1",
-    "commander": "^15.1.0",
-    "jsonc-parser": "^3.3.1",
-    "p-limit": "^7.3.3",
-    "zod": "^4.6.7"
-  },
-  "devDependencies": {
-    "@types/bun": "^1.4.4",
-    "typescript": "^7.0.2",
-    "oxfmt": "^0.84.0",
-    "oxlint": "^1.99.0",
-    "oxlint-tsgolint": "^7.1.2000"
-  }
+	"name": "oc-model-manager",
+	"version": "0.1.0",
+	"private": true,
+	"description": "Manage OpenCode2 providers and their model lists",
+	"keywords": [
+		"opencode",
+		"opencode2",
+		"opencode-plugin",
+		"opencode2-plugin"
+	],
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/Sn0wo2/oc-model-manager.git"
+	},
+	"type": "module",
+	"packageManager": "pnpm@12.30.1",
+	"scripts": {
+		"cli": "node src/cli.ts",
+		"tui": "node src/cli.ts tui",
+		"dev": "node --watch src/cli.ts",
+		"start": "node --enable-source-maps build/index.js",
+		"lint": "vp lint --deny-warnings",
+		"lint:fix": "vp check --deny-warnings --fix",
+		"check": "vp check --deny-warnings",
+		"test": "vp test run",
+		"build": "vp pack",
+		"clean": "node --input-type=module -e \"import { rmSync } from 'node:fs'; for (const path of ['build', 'dist']) rmSync(path, { recursive: true, force: true });\"",
+		"security": "pnpm audit --registry=https://registry.npmjs.org/",
+		"ci": "vp check --deny-warnings && vp test run && vp pack && pnpm run security",
+		"release": "goreleaser release --clean",
+		"release:dry": "goreleaser release --clean --snapshot"
+	},
+	"dependencies": {
+		"@inquirer/prompts": "^8.7.5",
+		"atomically": "^2.1.1",
+		"commander": "^15.1.0",
+		"jsonc-parser": "^3.3.1",
+		"p-limit": "^7.3.3",
+		"zod": "^4.6.7",
+		"which": "^7.0.0"
+	},
+	"devDependencies": {
+		"@types/node": "^26.6.12",
+		"vite-plus": "^1.12.0",
+		"@types/which": "^3.0.5"
+	},
+	"license": "Apache-2.0",
+	"engines": {
+		"node": ">=26"
+	},
+	"bin": {
+		"oc-model-manager": "./build/index.js"
+	}
 }

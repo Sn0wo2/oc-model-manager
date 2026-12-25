@@ -29,14 +29,16 @@ jobs:
         with:
           node-version-file: .node-version
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: pnpm/action-setup@v6
+        with:
+          cache: true
 
-      - run: bun install
+      - run: pnpm install --frozen-lockfile
 
-      - name: Apply lint fixes
+      - name: Check types and apply lint fixes
         id: lint
         continue-on-error: true
-        run: bun run lint:fix
+        run: pnpm run lint:fix
 
       - name: Save lint fixes
         uses: Sn0wo2/actions/lint-fixes@v1
@@ -45,11 +47,15 @@ jobs:
         with:
           outcome: ${{ steps.lint.outcome }}
 
-      - run: bun run check
+      - run: pnpm run test
 
+      - run: pnpm run build
 
+      - run: pnpm run security
 
-      - run: bun run security
+      - uses: Sn0wo2/actions/build-artifact@v1
+        with:
+          files: build/index.js build/index.js.map package.json
 
   autofix:
     name: Autofix
@@ -65,7 +71,7 @@ jobs:
       - name: Update autofix pull request
         uses: Sn0wo2/actions/autofix@v1
         with:
-          name: bun
-          body: Automated Oxlint and Oxfmt fixes from CI
+          name: node
+          body: Automated Vite+ fixes from CI
           changed: ${{ needs.check.outputs.autofix }}
           token: ${{ secrets.AUTOFIX_TOKEN || github.token }}

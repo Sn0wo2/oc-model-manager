@@ -1,18 +1,31 @@
 version: 2
 project_name: oc-model-manager
 
+before:
+  hooks:
+    - pnpm run build
+
 builds:
-  - id: app
-    skip: true
+  - skip: true
 
 archives:
-  - id: app
-    meta: true
+  - meta: true
     name_template: "{{ .ProjectName }}_{{ .Version }}"
-    formats: [none]
+    formats: [tar.gz, zip]
+    files:
+      - build/index.js
+      - build/index.js.map
+      - package.json
+      - LICENSE
 
 checksum:
-  disable: true
+  extra_files:
+    - glob: build/index.js
+    - glob: build/index.js.map
+  name_template: checksums.txt
+
+snapshot:
+  version_template: "{{ .Version }}-next"
 
 changelog:
   use: github
@@ -44,6 +57,9 @@ changelog:
       order: 999
 
 release:
+  extra_files:
+    - glob: build/index.js
+    - glob: build/index.js.map
   prerelease: auto
   replace_existing_artifacts: true
   header: |

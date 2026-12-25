@@ -1,8 +1,0 @@
-{
-  "$schema": "./node_modules/oxfmt/configuration_schema.json",
-  "printWidth": 120,
-  "semi": false,
-  "sortImports": {},
-  "sortPackageJson": false,
-  "ignorePatterns": [".github/**", ".goreleaser.yml"]
-}

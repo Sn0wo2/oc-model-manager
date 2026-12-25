@@ -1,0 +1,6 @@
+*
+!Containerfile
+!package.json
+!LICENSE
+!build/
+!build/**
