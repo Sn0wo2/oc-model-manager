@@ -181,7 +181,6 @@ const ACTIONS: { name: string; value: Action | undefined }[] = [
 	{ name: "Add provider", value: addProvider },
 	{ name: "Edit provider", value: editProvider },
 	{ name: "Remove provider", value: removeProvider },
-	{ name: "Reload OpenCode", value: (service) => service.reload() },
 	{ name: "Exit", value: undefined },
 ]
 

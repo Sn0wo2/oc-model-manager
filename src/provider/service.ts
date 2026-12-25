@@ -1,12 +1,7 @@
-import { execFile } from "node:child_process"
-import { homedir } from "node:os"
-import { promisify } from "node:util"
-
 import pLimit from "p-limit"
-import which from "which"
 
 import type { Config, ProviderConfig } from "../config.ts"
-import { isDefaultConfigPath, loadConfig, saveConfig } from "../config.ts"
+import { loadConfig, saveConfig } from "../config.ts"
 import { log } from "../log.ts"
 import { discoverModels } from "./discovery.ts"
 import type { DiscoveryFormat, FormatKey } from "./presets.ts"
@@ -31,11 +26,9 @@ export class ProviderService {
 	private readonly fetched = new Map<string, { key: string; ids: string[] }>()
 
 	readonly configPath: string
-	private readonly oc: boolean
 
-	constructor(configPath: string, options: { oc?: boolean } = {}) {
+	constructor(configPath: string) {
 		this.configPath = configPath
-		this.oc = options.oc !== false
 		this.config = loadConfig(configPath)
 	}
 
@@ -201,22 +194,6 @@ export class ProviderService {
 			const managed = discovery ? " (OpenCode discovery)" : ""
 			log.info(`  ${name} [${descriptionOf(pkg)}] ${Object.keys(models).length} models${managed}`)
 		}
-	}
-
-	async reload() {
-		if (!this.oc || !isDefaultConfigPath(this.configPath))
-			throw new TypeError("OpenCode API is unavailable; use the default config path and do not pass --no-oc")
-		const executable = await which("opencode", { nothrow: true })
-		if (!executable) throw new TypeError("opencode CLI not found")
-		try {
-			await promisify(execFile)(executable, ["api", "location.reload", "--log-level", "none"], {
-				cwd: homedir(),
-				timeout: 20_000,
-			})
-		} catch (cause) {
-			throw new Error("opencode api location.reload failed", { cause })
-		}
-		log.ok("OpenCode reloaded")
 	}
 
 	private persist() {

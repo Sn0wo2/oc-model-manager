@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { join, resolve } from "node:path"
+import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 
 import { writeFileSync } from "atomically"
@@ -32,14 +32,6 @@ export function defaultConfigPath() {
 	const jsonc = join(directory, "opencode.jsonc")
 	const json = join(directory, "opencode.json")
 	return existsSync(json) && !existsSync(jsonc) ? json : jsonc
-}
-
-export function isDefaultConfigPath(configPath: string) {
-	const normalize = (value: string) => {
-		const path = resolve(value)
-		return process.platform === "win32" ? path.toLowerCase() : path
-	}
-	return normalize(configPath) === normalize(defaultConfigPath())
 }
 
 function parseConfig(text: string, source: string): Record<string, unknown> {

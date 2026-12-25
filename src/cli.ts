@@ -15,15 +15,14 @@ import {
 import { ProviderService } from "./provider/service.ts"
 
 function service(command: Command) {
-	const { config, oc } = command.optsWithGlobals<{ config: string; oc: boolean }>()
-	return new ProviderService(resolve(config), { oc })
+	const { config } = command.optsWithGlobals<{ config: string }>()
+	return new ProviderService(resolve(config))
 }
 
 const program = new Command()
 	.name("oc-model-manager")
 	.description("Manage OpenCode providers and model lists")
 	.option("--config <path>", "config file", defaultConfigPath())
-	.option("--no-oc", "do not use the OpenCode API")
 	.showHelpAfterError()
 	.action(() => program.help())
 
@@ -124,13 +123,6 @@ program
 	.description("list configured providers")
 	.action(() => {
 		service(program).listProviders()
-	})
-
-program
-	.command("reload")
-	.description("reload OpenCode's configuration")
-	.action(async () => {
-		await service(program).reload()
 	})
 
 program
