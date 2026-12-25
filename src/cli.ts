@@ -12,11 +12,11 @@ import {
 	isDiscoveryFormat,
 	isFormatKey,
 } from "./provider/presets.ts"
-import { createProviderService } from "./provider/service.ts"
+import { ProviderService } from "./provider/service.ts"
 
 function service(command: Command) {
 	const { config, oc } = command.optsWithGlobals<{ config: string; oc: boolean }>()
-	return createProviderService(resolve(config), { oc })
+	return new ProviderService(resolve(config), { oc })
 }
 
 const program = new Command()
@@ -127,15 +127,8 @@ program
 	})
 
 program
-	.command("status")
-	.description("show providers and models loaded by OpenCode")
-	.action(async () => {
-		await service(program).status()
-	})
-
-program
 	.command("reload")
-	.description("reload OpenCode's configuration (run after changes)")
+	.description("reload OpenCode's configuration")
 	.action(async () => {
 		await service(program).reload()
 	})

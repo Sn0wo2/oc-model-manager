@@ -1,11 +1,13 @@
-import { setTimeout } from "node:timers/promises"
+import { execFile } from "node:child_process"
+import { homedir } from "node:os"
+import { promisify } from "node:util"
 
 import pLimit from "p-limit"
+import which from "which"
 
 import type { Config, ProviderConfig } from "../config.ts"
 import { isDefaultConfigPath, loadConfig, saveConfig } from "../config.ts"
 import { log } from "../log.ts"
-import { OpenCodeApi } from "../opencode.ts"
 import { discoverModels } from "./discovery.ts"
 import type { DiscoveryFormat, FormatKey } from "./presets.ts"
 import { descriptionOf, FORMATS, formatOf } from "./presets.ts"
@@ -29,11 +31,11 @@ export class ProviderService {
 	private readonly fetched = new Map<string, { key: string; ids: string[] }>()
 
 	readonly configPath: string
-	private readonly opencode: OpenCodeApi | undefined
+	private readonly oc: boolean
 
-	constructor(configPath: string, options: { opencode?: OpenCodeApi | undefined } = {}) {
+	constructor(configPath: string, options: { oc?: boolean } = {}) {
 		this.configPath = configPath
-		this.opencode = options.opencode
+		this.oc = options.oc !== false
 		this.config = loadConfig(configPath)
 	}
 
@@ -201,56 +203,24 @@ export class ProviderService {
 		}
 	}
 
-	async status() {
-		const api = this.requireOpenCode()
-		let [providers, models] = await Promise.all([api.providers(), api.models().catch(() => undefined)])
-		if (!(providers.length && models?.length)) {
-			await setTimeout(500)
-			const retry = await Promise.all([api.providers(), api.models().catch(() => undefined)])
-			providers = retry[0]
-			models = retry[1]
-		}
-		const counts = new Map<string, number>()
-		for (const model of models ?? []) counts.set(model.providerID, (counts.get(model.providerID) ?? 0) + 1)
-		log.header("OpenCode status")
-		log.info(
-			models ? `${providers.length} providers, ${models.length} chat models` : `${providers.length} providers`,
-		)
-		if (!providers.length) {
-			log.warn("OpenCode reported no providers; the server may still be starting")
-			return
-		}
-		if (!models) log.warn("model list unavailable")
-		for (const provider of providers.toSorted((a, b) => collator.compare(a.id, b.id))) {
-			const count = counts.get(provider.id) ?? 0
-			const suffix = models ? ` ${count} chat models` : ""
-			log.info(`  ${provider.id} [${provider.activation ?? "unknown"}]${suffix}`)
-		}
-		const loaded = new Set(providers.map((provider) => provider.id))
-		for (const name of this.providerNames()) {
-			if (!loaded.has(name)) log.warn(`not loaded by OpenCode: ${name}`)
-		}
-	}
-
 	async reload() {
-		await this.requireOpenCode().reload()
-		log.ok("OpenCode reloaded")
-	}
-
-	private requireOpenCode() {
-		if (!this.opencode)
+		if (!this.oc || !isDefaultConfigPath(this.configPath))
 			throw new TypeError("OpenCode API is unavailable; use the default config path and do not pass --no-oc")
-		if (!this.opencode.available) throw new TypeError("opencode CLI not found")
-		return this.opencode
+		const executable = await which("opencode", { nothrow: true })
+		if (!executable) throw new TypeError("opencode CLI not found")
+		try {
+			await promisify(execFile)(executable, ["api", "location.reload", "--log-level", "none"], {
+				cwd: homedir(),
+				timeout: 20_000,
+			})
+		} catch (cause) {
+			throw new Error("opencode api location.reload failed", { cause })
+		}
+		log.ok("OpenCode reloaded")
 	}
 
 	private persist() {
 		saveConfig(this.configPath, this.config)
 		this.fetched.clear()
 	}
-}
-
-export function createProviderService(configPath: string, options: { oc?: boolean } = {}) {
-	const opencode = options.oc !== false && isDefaultConfigPath(configPath) ? new OpenCodeApi() : undefined
-	return new ProviderService(configPath, { opencode })
 }

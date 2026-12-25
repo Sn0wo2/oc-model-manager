@@ -1,8 +1,9 @@
+import { styleText } from "node:util"
+
 export const log = {
-	ok: (message: string) => console.log(`[v] ${message}`),
-	error: (message: string) => console.log(`[x] ${message}`),
-	warn: (message: string) => console.log(`[!] ${message}`),
-	info: (message: string) => console.log(`[i] ${message}`),
-	run: (message: string) => console.log(`[>] ${message}`),
-	header: (message: string) => console.log(`\n=== ${message} ===`),
+	ok: (message: string) => console.log(`${styleText("green", "[+]")} ${message}`),
+	error: (message: string) => console.log(`${styleText("red", "[x]")} ${message}`),
+	warn: (message: string) => console.log(`${styleText("yellow", "[!]")} ${message}`),
+	info: (message: string) => console.log(`${styleText("cyan", "[i]")} ${message}`),
+	run: (message: string) => console.log(`${styleText("cyan", "[>]")} ${message}`),
 }
