@@ -8,51 +8,13 @@ import {
   DISCOVERY_FORMATS,
   type DiscoveryFormat,
   FORMAT_KEYS,
-  type FormatKey,
   isDiscoveryFormat,
   isFormatKey,
 } from "./provider/presets.ts"
 import { createProviderService } from "./provider/service.ts"
 
-type GlobalOptions = { config: string; oc: boolean }
-type AddOptions = {
-  format: string
-  baseUrl?: string | undefined
-  apiKey?: string | undefined
-  models?: string | undefined
-  discovery?: DiscoveryFormat | undefined
-}
-type EditOptions = {
-  format?: string | undefined
-  baseUrl?: string | undefined
-  apiKey?: string | undefined
-  discovery?: string | undefined
-}
-type SyncOptions = { models?: string | undefined }
-
-const formatOption = () => new Option("-f, --format <format>", "API format").choices(FORMAT_KEYS)
-const discoveryOption = () =>
-  new Option("--discovery <format>", "let OpenCode discover models").choices(DISCOVERY_FORMATS)
-
-function parseFormat(value: string): FormatKey {
-  if (!isFormatKey(value)) throw new InvalidArgumentError(`unknown format: ${value}`)
-  return value
-}
-
-function parseDiscovery(value: string): DiscoveryFormat {
-  if (!isDiscoveryFormat(value)) throw new InvalidArgumentError(`unknown discovery format: ${value}`)
-  return value
-}
-
-function parseList(value: string | undefined) {
-  return value
-    ?.split(",")
-    .map((entry) => entry.trim())
-    .filter(Boolean)
-}
-
 function service(command: Command) {
-  const { config, oc } = command.optsWithGlobals<GlobalOptions>()
+  const { config, oc } = command.optsWithGlobals<{ config: string; oc: boolean }>()
   return createProviderService(resolve(config), { oc })
 }
 
@@ -67,22 +29,37 @@ const program = new Command()
 program
   .command("add <name>")
   .description("add a provider from an API endpoint (all discovered models by default)")
-  .addOption(formatOption().makeOptionMandatory())
+  .addOption(new Option("-f, --format <format>", "API format").choices(FORMAT_KEYS).makeOptionMandatory())
   .option("-b, --base-url <url>", "API base URL")
   .option("-k, --api-key <key>", "API key")
   .option("-m, --models <ids>", "comma-separated model IDs")
-  .addOption(discoveryOption())
-  .action(async (name: string, options: AddOptions) => {
-    const models = parseList(options.models)
-    if (options.discovery && models?.length) throw new TypeError("--discovery cannot be combined with --models")
-    const svc = service(program)
-    const provider = svc.draftProvider(name, parseFormat(options.format), {
-      baseURL: options.baseUrl,
-      apiKey: options.apiKey,
-      discovery: options.discovery,
-    })
-    if (!(await svc.addProvider(name, provider, models))) process.exitCode = 1
-  })
+  .addOption(new Option("--discovery <format>", "let OpenCode discover models").choices(DISCOVERY_FORMATS))
+  .action(
+    async (
+      name: string,
+      options: {
+        format: string
+        baseUrl?: string | undefined
+        apiKey?: string | undefined
+        models?: string | undefined
+        discovery?: DiscoveryFormat | undefined
+      },
+    ) => {
+      if (!isFormatKey(options.format)) throw new InvalidArgumentError(`unknown format: ${options.format}`)
+      const models = options.models
+        ?.split(",")
+        .map((entry) => entry.trim())
+        .filter(Boolean)
+      if (options.discovery && models?.length) throw new TypeError("--discovery cannot be combined with --models")
+      const svc = service(program)
+      const provider = svc.draftProvider(name, options.format, {
+        baseURL: options.baseUrl,
+        apiKey: options.apiKey,
+        discovery: options.discovery,
+      })
+      if (!(await svc.addProvider(name, provider, models))) process.exitCode = 1
+    },
+  )
 
 program
   .command("edit <name>")
@@ -90,25 +67,48 @@ program
   .addOption(new Option("-f, --format <format>", "API format").choices(FORMAT_KEYS))
   .option("-b, --base-url <url>", "API base URL (empty clears)")
   .option("-k, --api-key <key>", "API key (empty clears)")
-  .option("--discovery <format>", `OpenCode discovery format (empty clears; ${DISCOVERY_FORMATS.join(", ")})`)
-  .action((name: string, options: EditOptions) => {
-    const discovery =
-      options.discovery === undefined ? undefined : options.discovery === "" ? null : parseDiscovery(options.discovery)
-    const ok = service(program).editProvider(name, {
-      format: options.format === undefined ? undefined : parseFormat(options.format),
-      baseURL: options.baseUrl,
-      apiKey: options.apiKey,
-      discovery,
-    })
-    if (!ok) process.exitCode = 1
-  })
+  .addOption(
+    new Option(
+      "--discovery <format>",
+      `OpenCode discovery format (empty clears; ${DISCOVERY_FORMATS.join(", ")})`,
+    ).argParser((value) => {
+      if (value !== "" && !isDiscoveryFormat(value))
+        throw new InvalidArgumentError(`unknown discovery format: ${value}`)
+      return value
+    }),
+  )
+  .action(
+    (
+      name: string,
+      options: {
+        format?: string | undefined
+        baseUrl?: string | undefined
+        apiKey?: string | undefined
+        discovery?: DiscoveryFormat | "" | undefined
+      },
+    ) => {
+      if (options.format !== undefined && !isFormatKey(options.format))
+        throw new InvalidArgumentError(`unknown format: ${options.format}`)
+      const ok = service(program).editProvider(name, {
+        format: options.format,
+        baseURL: options.baseUrl,
+        apiKey: options.apiKey,
+        discovery: options.discovery === "" ? null : options.discovery,
+      })
+      if (!ok) process.exitCode = 1
+    },
+  )
 
 program
   .command("sync [names...]")
   .description("re-sync API model lists (all providers when no name given)")
   .option("-m, --models <ids>", "comma-separated model IDs (one provider)")
-  .action(async (names: string[], options: SyncOptions) => {
-    if (!(await service(program).syncProviders(names, parseList(options.models)))) process.exitCode = 1
+  .action(async (names: string[], options: { models?: string | undefined }) => {
+    const models = options.models
+      ?.split(",")
+      .map((entry) => entry.trim())
+      .filter(Boolean)
+    if (!(await service(program).syncProviders(names, models))) process.exitCode = 1
   })
 
 program
@@ -151,5 +151,5 @@ try {
   await program.parseAsync()
 } catch (error) {
   log.error(error instanceof Error ? error.message : String(error))
-  process.exit(1)
+  process.exitCode = 1
 }

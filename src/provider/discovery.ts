@@ -12,9 +12,9 @@ const modelIdsSchema = z
         z.looseObject({ id: z.string().optional(), name: z.string().optional(), model: z.string().optional() }),
       ])
       .transform((entry) =>
-        (typeof entry === "string" ? [entry] : [entry.id, entry.name, entry.model])
-          .map((id) => id?.trim())
-          .find(Boolean),
+        typeof entry === "string"
+          ? entry.trim() || undefined
+          : entry.id?.trim() || entry.name?.trim() || entry.model?.trim() || undefined,
       )
       .catch(undefined),
   )
@@ -30,11 +30,10 @@ const modelListSchema = z.union([
     .transform(({ data, models }) => data ?? models ?? []),
 ])
 const TRAILING_SLASHES = /\/+$/
-const MODELS_PREFIX = /^models\//
 const USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" })
 
-export async function discoverModels(name: string, provider: ProviderConfig): Promise<string[] | null> {
+export async function discoverModels(name: string, provider: ProviderConfig) {
   if (provider.discovery) {
     log.warn(`${name} is managed by OpenCode discovery`)
     return null
@@ -59,25 +58,36 @@ export async function discoverModels(name: string, provider: ProviderConfig): Pr
   const endpoint = `${url.origin}${url.pathname}`
   const key = typeof apiKey === "string" ? apiKey : ""
   const auth = preset.auth ?? "bearer"
+  const headers: Record<string, string> = { "User-Agent": USER_AGENT }
+  if (auth === "anthropic") headers["anthropic-version"] = "2023-06-01"
+  if (key) {
+    switch (auth) {
+      case "anthropic":
+        headers["x-api-key"] = key
+        break
+      case "gemini":
+        headers["x-goog-api-key"] = key
+        break
+      case "azure":
+        headers["api-key"] = key
+        break
+      case "bearer":
+        headers["Authorization"] = `Bearer ${key}`
+        break
+    }
+  }
   log.run(`fetching models from ${name}...`)
   let body: unknown
   try {
     const response = await fetch(url, {
-      headers: {
-        "User-Agent": USER_AGENT,
-        ...(auth === "anthropic" && { "anthropic-version": "2023-06-01" }),
-        ...(key &&
-          (auth === "anthropic"
-            ? { "x-api-key": key }
-            : auth === "gemini"
-              ? { "x-goog-api-key": key }
-              : auth === "azure"
-                ? { "api-key": key }
-                : { Authorization: `Bearer ${key}` })),
-      },
+      headers,
       signal: AbortSignal.timeout(30_000),
     })
-    if (!response.ok) throw new Error(`HTTP ${response.status} ${response.statusText}`.trimEnd())
+    if (!response.ok) {
+      const reason = `HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ""}`
+      log.error(`failed to fetch models from ${name} (${endpoint}): ${reason}`)
+      return null
+    }
     body = await response.json()
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
@@ -93,6 +103,9 @@ export async function discoverModels(name: string, provider: ProviderConfig): Pr
     log.warn(`no models found for ${name}`)
     return null
   }
-  const unique = new Set(format === "gemini" ? ids.data.map((id) => id.replace(MODELS_PREFIX, "")) : ids.data)
+  const unique = new Set<string>()
+  for (const id of ids.data) {
+    unique.add(format === "gemini" && id.startsWith("models/") ? id.slice(7) : id)
+  }
   return [...unique].sort(collator.compare)
 }

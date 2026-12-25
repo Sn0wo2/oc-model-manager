@@ -2,16 +2,17 @@ import { homedir } from "node:os"
 
 import { z } from "zod"
 
-const providerInfoSchema = z.object({
-  id: z.string(),
-  activation: z.string().optional(),
+const providerListSchema = z.object({
+  data: z.array(
+    z.object({
+      id: z.string(),
+      activation: z.string().optional(),
+    }),
+  ),
 })
-const providerListSchema = z.object({ data: z.array(providerInfoSchema) })
-const modelInfoSchema = z.object({ providerID: z.string() })
-const modelListSchema = z.object({ data: z.array(modelInfoSchema) })
-
-export type OpenCodeProvider = z.infer<typeof providerInfoSchema>
-export type OpenCodeModel = z.infer<typeof modelInfoSchema>
+const modelListSchema = z.object({
+  data: z.array(z.object({ providerID: z.string() })),
+})
 
 export class OpenCodeApi {
   private readonly executable = Bun.which("opencode")
@@ -26,15 +27,11 @@ export class OpenCodeApi {
       cmd: [this.executable, "api", operation, "--log-level", "none", ...args],
       cwd: homedir(),
       stdout: "pipe",
-      stderr: "pipe",
+      stderr: "ignore",
       timeout: 20_000,
       maxBuffer,
     })
-    const [stdout, , exitCode] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
-      proc.exited,
-    ])
+    const [stdout, exitCode] = await Promise.all([new Response(proc.stdout).text(), proc.exited])
     if (exitCode !== 0) throw new Error(`opencode api ${operation} failed (exit ${exitCode})`)
     return stdout
   }
@@ -52,19 +49,15 @@ export class OpenCodeApi {
     return parsed.data
   }
 
-  private async run(operation: string): Promise<void> {
-    await this.invoke(operation, [], 1024 * 1024)
-  }
-
-  async providers(): Promise<OpenCodeProvider[]> {
+  async providers() {
     return (await this.call("provider.list", providerListSchema)).data
   }
 
-  async models(): Promise<OpenCodeModel[]> {
+  async models() {
     return (await this.call("model.list", modelListSchema, ["--param", "types=chat"])).data
   }
 
-  async reload(): Promise<void> {
-    await this.run("location.reload")
+  async reload() {
+    await this.invoke("location.reload", [], 1024 * 1024)
   }
 }

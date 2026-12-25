@@ -9,15 +9,16 @@ import { z } from "zod"
 
 import { log } from "./log.ts"
 
-const discoverySchema = z.looseObject({
-  format: z.string(),
-  path: z.string().optional(),
-})
 const providerSchema = z.looseObject({
   package: z.string().optional(),
   settings: z.record(z.string(), z.unknown()).optional(),
   models: z.record(z.string(), z.looseObject({})).optional(),
-  discovery: discoverySchema.optional(),
+  discovery: z
+    .looseObject({
+      format: z.string(),
+      path: z.string().optional(),
+    })
+    .optional(),
 })
 const configSchema = z.looseObject({ providers: z.record(z.string(), providerSchema).optional() })
 
@@ -55,15 +56,25 @@ function parseConfig(text: string, source: string): Record<string, unknown> {
 }
 
 export function loadConfig(configPath: string): Config {
-  const parsed = configSchema.safeParse(
-    existsSync(configPath) ? parseConfig(readFileSync(configPath, "utf8"), configPath) : {},
-  )
+  let text: string
+  try {
+    text = readFileSync(configPath, "utf8")
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return {}
+    throw error
+  }
+  const parsed = configSchema.safeParse(parseConfig(text, configPath))
   if (!parsed.success) throw new SyntaxError(`${configPath}: ${z.prettifyError(parsed.error)}`)
   return parsed.data
 }
 
-export function saveConfig(configPath: string, config: Record<string, unknown>) {
-  let text = existsSync(configPath) ? readFileSync(configPath, "utf8") : "{}\n"
+export function saveConfig(configPath: string, config: Config) {
+  let text = "{}\n"
+  try {
+    text = readFileSync(configPath, "utf8")
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error
+  }
   const previous = parseConfig(text, configPath)
   for (const key of new Set([...Object.keys(previous), ...Object.keys(config)])) {
     if (isDeepStrictEqual(previous[key], config[key])) continue

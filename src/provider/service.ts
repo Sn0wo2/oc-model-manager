@@ -6,7 +6,7 @@ import { log } from "../log.ts"
 import { OpenCodeApi } from "../opencode.ts"
 import { discoverModels } from "./discovery.ts"
 import type { DiscoveryFormat, FormatKey } from "./presets.ts"
-import { descriptionOf, FORMATS, formatOf, packageOf } from "./presets.ts"
+import { descriptionOf, FORMATS, formatOf } from "./presets.ts"
 
 type DraftOptions = {
   baseURL?: string | undefined
@@ -38,7 +38,8 @@ export class ProviderService {
   }
 
   draftProvider(name: string, format: FormatKey, { baseURL, apiKey, discovery }: DraftOptions = {}) {
-    const existing = this.config.providers?.[name]
+    const providers = this.config.providers
+    const existing = providers && Object.hasOwn(providers, name) ? providers[name] : undefined
     const preset = FORMATS[format]
     const url = baseURL || preset.baseURL
     if (discovery && !url) throw new TypeError(`--base-url is required for ${format} discovery`)
@@ -49,7 +50,7 @@ export class ProviderService {
     return provider
   }
 
-  async fetchModelIds(name: string, provider: ProviderConfig): Promise<string[] | null> {
+  async fetchModelIds(name: string, provider: ProviderConfig) {
     if (provider.discovery) {
       log.info(`${name} is managed by OpenCode discovery`)
       return null
@@ -74,10 +75,11 @@ export class ProviderService {
       return false
     }
     log.run(`building ${selected.length} models...`)
+    const existingModels = provider.models
     provider.models = Object.fromEntries(
       selected.map((id) => {
         log.ok(`  ${id}`)
-        return [id, provider.models?.[id] ?? {}]
+        return [id, existingModels && Object.hasOwn(existingModels, id) ? (existingModels[id] ?? {}) : {}]
       }),
     )
     this.config.providers = { ...this.config.providers, [name]: provider }
@@ -101,15 +103,17 @@ export class ProviderService {
   }
 
   editProvider(name: string, changes: EditOptions) {
-    const provider = this.config.providers?.[name]
+    const providers = this.config.providers
+    const provider = providers && Object.hasOwn(providers, name) ? providers[name] : undefined
     if (!provider) {
       log.warn(`unknown provider: ${name}`)
       return false
     }
     const { format, baseURL, apiKey, discovery } = changes
-    const pkg = format ? packageOf(format) : undefined
+    const currentFormat = formatOf(provider.package)
+    const pkg = format ? FORMATS[format].package : undefined
     const packageChanged = pkg !== undefined && pkg !== provider.package
-    const formatChanged = format !== undefined && format !== formatOf(provider.package)
+    const formatChanged = format !== undefined && format !== currentFormat
     const selectedURL = format ? FORMATS[format].baseURL : ""
     const applyPresetURL = formatChanged && selectedURL !== ""
     if (
@@ -127,7 +131,7 @@ export class ProviderService {
       log.warn(`cleared the stored API key for ${name}; pass --api-key to set a new one`)
     const nextURL = baseURL ?? (applyPresetURL ? selectedURL : storedURL)
     const nextKey = apiKey ?? (resetKey ? undefined : storedKey)
-    const providerFormat = format ?? formatOf(provider.package)
+    const providerFormat = format ?? currentFormat
     const presetURL = providerFormat ? FORMATS[providerFormat].baseURL : ""
     if (discovery && !(typeof nextURL === "string" && nextURL) && !presetURL)
       throw new TypeError("--discovery requires --base-url")
@@ -147,17 +151,19 @@ export class ProviderService {
   }
 
   async syncProviders(names: readonly string[], selection?: readonly string[]) {
-    const known = this.providerNames()
-    if (!known.length) {
+    const configured = this.config.providers
+    if (!configured || !Object.keys(configured).length) {
       log.warn("no providers configured")
       return false
     }
-    const targets = [...new Set(names.length ? names : known)].flatMap((name) => {
-      const provider = this.config.providers?.[name]
-      if (provider) return [{ name, provider }]
-      log.warn(`unknown provider: ${name}`)
-      return []
-    })
+    const targets = [...new Set(names.length ? names : Object.keys(configured).sort(collator.compare))].flatMap(
+      (name) => {
+        const provider = Object.hasOwn(configured, name) ? configured[name] : undefined
+        if (provider) return [{ name, provider }]
+        log.warn(`unknown provider: ${name}`)
+        return []
+      },
+    )
     if (!targets.length) return false
     if (selection?.length && targets.length !== 1) throw new TypeError("--models requires exactly one provider")
     const limit = pLimit(4)
@@ -171,7 +177,7 @@ export class ProviderService {
 
   deleteProvider(name: string) {
     const { providers } = this.config
-    if (!providers?.[name]) {
+    if (!providers || !Object.hasOwn(providers, name)) {
       log.warn(`unknown provider: ${name}`)
       return false
     }
@@ -193,12 +199,12 @@ export class ProviderService {
 
   async status() {
     const api = this.opencode()
-    let providers = await api.providers()
-    let models = await api.models().catch(() => undefined)
+    let [providers, models] = await Promise.all([api.providers(), api.models().catch(() => undefined)])
     if (!(providers.length && models?.length)) {
       await Bun.sleep(500)
-      if (!providers.length) providers = await api.providers()
-      if (!models?.length) models = await api.models().catch(() => undefined)
+      const retry = await Promise.all([api.providers(), api.models().catch(() => undefined)])
+      providers = retry[0]
+      models = retry[1]
     }
     const counts = new Map<string, number>()
     for (const model of models ?? []) counts.set(model.providerID, (counts.get(model.providerID) ?? 0) + 1)

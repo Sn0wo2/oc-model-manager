@@ -14,9 +14,7 @@ const theme = {
         .join(styleText("dim", " • ")),
   },
 }
-const FORMAT_CHOICES = FORMAT_KEYS.map((value) => {
-  return { name: FORMATS[value].description, value }
-})
+const FORMAT_CHOICES = FORMAT_KEYS.map((value) => ({ name: FORMATS[value].description, value }))
 
 async function escapable<T>(prompt: (context: { signal: AbortSignal }) => Promise<T>) {
   const controller = new AbortController()
@@ -36,15 +34,13 @@ async function escapable<T>(prompt: (context: { signal: AbortSignal }) => Promis
 
 function choose<T>(message: string, choices: readonly (T | { name: string; value: T })[], value?: T) {
   return escapable((context) =>
-    select<T>({ message, choices, theme, ...(value !== undefined && { default: value }) }, context),
+    select({ message, choices, theme, ...(value !== undefined && { default: value }) }, context),
   )
 }
 
-async function pick(message: string, values: readonly string[]) {
-  const choices = values.map((value) => {
-    return { value, checked: true }
-  })
-  return (await escapable((context) => checkbox({ message, choices, theme }, context))) ?? []
+function pick(message: string, values: readonly string[]) {
+  const choices = values.map((value) => ({ value, checked: true }))
+  return escapable((context) => checkbox({ message, choices, theme }, context))
 }
 
 async function selectProvider(service: ProviderService, message: string) {
@@ -60,6 +56,7 @@ async function pickModels(service: ProviderService, name: string, provider = ser
   const ids = provider && (await service.fetchModelIds(name, provider))
   if (!ids) return
   const selection = await pick(`select models for ${name}`, ids)
+  if (!selection) return
   if (!selection.length) {
     log.warn("no models selected, aborting")
     return
@@ -79,7 +76,6 @@ async function addProvider(service: ProviderService) {
   const defaultURL = preset.baseURL
   const baseURL = (await input({ message: `baseURL${defaultURL ? "" : " (optional)"}:`, default: defaultURL })).trim()
   const apiKey = (await password({ message: "apiKey (optional):", mask: "*", toggleMask: false })).trim()
-  const draft = service.draftProvider(name, format, { baseURL, apiKey })
   const discovery = preset.discovery
   if (discovery) {
     const useDiscovery = await escapable((context) =>
@@ -91,6 +87,7 @@ async function addProvider(service: ProviderService) {
       return
     }
   }
+  const draft = service.draftProvider(name, format, { baseURL, apiKey })
   const selection = await pickModels(service, name, draft)
   if (selection) await service.addProvider(name, draft, selection)
 }
@@ -102,13 +99,19 @@ async function syncProviders(service: ProviderService) {
     return
   }
   const selected = await pick("select providers to sync", names)
+  if (!selected) return
   const [first] = selected
   if (first === undefined) {
     log.warn("no providers selected")
     return
   }
-  const selection = selected.length === 1 ? await pickModels(service, first) : []
-  if (selection) await service.syncProviders(selected, selection)
+  if (selected.length === 1) {
+    const selection = await pickModels(service, first)
+    if (!selection) return
+    await service.syncProviders(selected, selection)
+    return
+  }
+  await service.syncProviders(selected)
 }
 
 async function removeProvider(service: ProviderService) {
@@ -149,10 +152,10 @@ const ACTIONS: { name: string; value: Action | undefined }[] = [
   { name: "add provider", value: addProvider },
   { name: "sync providers", value: syncProviders },
   { name: "remove provider", value: removeProvider },
-  { name: "list providers", value: (service: ProviderService) => service.listProviders() },
+  { name: "list providers", value: (service) => service.listProviders() },
   { name: "edit provider", value: editProvider },
-  { name: "show OpenCode status", value: (service: ProviderService) => service.status() },
-  { name: "reload OpenCode", value: (service: ProviderService) => service.reload() },
+  { name: "show OpenCode status", value: (service) => service.status() },
+  { name: "reload OpenCode", value: (service) => service.reload() },
   { name: "exit", value: undefined },
 ]
 
@@ -161,7 +164,7 @@ export async function runTui(service: ProviderService) {
   while (true) {
     log.header("opencode config manager")
     try {
-      const action = await choose<Action | undefined>("select action", ACTIONS, syncProviders)
+      const action = await choose("select action", ACTIONS, syncProviders)
       if (!action) break
       await action(service)
     } catch (error) {

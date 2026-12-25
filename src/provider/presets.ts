@@ -1,15 +1,13 @@
 export const DISCOVERY_FORMATS = ["openai", "openrouter", "litellm"] as const
 export type DiscoveryFormat = (typeof DISCOVERY_FORMATS)[number]
 
-type Auth = "azure" | "bearer" | "gemini" | "anthropic"
-
 export type Format = {
   package: string
   description: string
   baseURL: string
   catalog?: boolean
   discovery?: DiscoveryFormat
-  auth?: Auth
+  auth?: "azure" | "bearer" | "gemini" | "anthropic"
   aliases?: readonly string[]
 }
 
@@ -167,10 +165,13 @@ export type FormatKey = keyof typeof FORMATS
 
 export const FORMAT_KEYS = Object.keys(FORMATS) as FormatKey[]
 
-const AISDK_PREFIX = /^aisdk:/
-
-export function parsePackage(value: string | undefined) {
-  return value?.replace(AISDK_PREFIX, "")
+const DISCOVERY_FORMAT_SET = new Set<string>(DISCOVERY_FORMATS)
+const FORMAT_BY_PACKAGE = new Map<string, FormatKey>()
+for (const key of FORMAT_KEYS) {
+  const preset: Format = FORMATS[key]
+  for (const pkg of [preset.package, ...(preset.aliases ?? [])]) {
+    if (!FORMAT_BY_PACKAGE.has(pkg)) FORMAT_BY_PACKAGE.set(pkg, key)
+  }
 }
 
 export function isFormatKey(value: string): value is FormatKey {
@@ -178,23 +179,16 @@ export function isFormatKey(value: string): value is FormatKey {
 }
 
 export function isDiscoveryFormat(value: string): value is DiscoveryFormat {
-  return DISCOVERY_FORMATS.includes(value as DiscoveryFormat)
+  return DISCOVERY_FORMAT_SET.has(value)
 }
 
 export function formatOf(value: string | undefined) {
-  const pkg = parsePackage(value)
-  if (!pkg) return
-  return FORMAT_KEYS.find((key) => {
-    const preset: Format = FORMATS[key]
-    return preset.package === pkg || preset.aliases?.includes(pkg) === true
-  })
+  const pkg = value?.startsWith("aisdk:") ? value.slice(6) : value
+  return pkg ? FORMAT_BY_PACKAGE.get(pkg) : undefined
 }
 
 export function descriptionOf(value: string | undefined) {
-  const format = formatOf(value)
-  return format ? FORMATS[format].description : (parsePackage(value) ?? "unknown")
-}
-
-export function packageOf(format: FormatKey) {
-  return FORMATS[format].package
+  const pkg = value?.startsWith("aisdk:") ? value.slice(6) : value
+  const format = pkg ? FORMAT_BY_PACKAGE.get(pkg) : undefined
+  return format ? FORMATS[format].description : (pkg ?? "unknown")
 }
